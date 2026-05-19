@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Zombie Parkour Shooter</title>
+<style>
+    body { margin:0; background:#000; font-family:Arial; overflow:hidden; }
+    canvas { display:block; margin:0 auto; image-rendering:pixelated; }
+    #ui {
+        position: absolute; top: 10px; left: 10px; color: white; font-size: 20px;
+        text-shadow: 2px 2px 4px #000; pointer-events: none;
+    }
+    #gameOver {
+        position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        color: #ff0000; font-size: 60px; display: none; text-align: center;
+        text-shadow: 3px 3px 6px #000;
+    }
+</style>
+</head>
+<body>
+
+<div id="ui">SCORE: <span id="score">0</span> &nbsp;&nbsp; LIVES: <span id="lives">3</span></div>
+<div id="gameOver">
+    GAME OVER<br>
+    <span style="font-size:30px">Final Score: <span id="finalScore">0</span></span><br><br>
+    Press R to Restart
+</div>
+
+<canvas id="canvas" width="1200" height="600"></canvas>
+
+<script>
+// Simple Zombie Parkour Shooter
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const livesEl = document.getElementById('lives');
+const gameOverScreen = document.getElementById('gameOver');
+const finalScoreEl = document.getElementById('finalScore');
+
+let score = 0;
+let lives = 3;
+let gameRunning = true;
+
+// Player
+const player = {
+    x: 100,
+    y: 400,
+    width: 40,
+    height: 60,
+    velX: 0,
+    velY: 0,
+    speed: 6,
+    jump: -18,
+    onGround: false,
+    color: '#00ff00'
+};
+
+// Bullets & Zombies
+let bullets = [];
+let zombies = [];
+let particles = [];
+
+// Platforms (for parkour feel)
+let platforms = [
+    {x: 0, y: 550, w: 400, h: 50},
+    {x: 550, y: 450, w: 250, h: 20},
+    {x: 900, y: 380, w: 200, h: 20},
+    {x: 1200, y: 500, w: 300, h: 50},
+    {x: 1700, y: 420, w: 180, h: 20},
+    {x: 2000, y: 550, w: 400, h: 50},
+];
+
+// Camera
+let cameraX = 0;
+
+// Controls
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    if ((e.key === 'r' || e.key === 'R') && !gameRunning) resetGame();
+});
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+canvas.addEventListener('click', shoot);
+
+function shoot(e) {
+    if (!gameRunning) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left + cameraX;
+    const mouseY = e.clientY - rect.top;
+    
+    const dx = mouseX - (player.x + player.width/2);
+    const dy = mouseY - (player.y + player.height/2);
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    
+    bullets.push({
+        x: player.x + player.width/2,
+        y: player.y + player.height/2,
+        vx: (dx/dist) * 15,
+        vy: (dy/dist) * 15,
+        life: 60
+    });
+}
+
+function spawnZombie() {
+    if (!gameRunning) return;
+    zombies.push({
+        x: cameraX + canvas.width + Math.random()*300,
+        y: 400,
+        width: 45,
+        height: 65,
+        velX: -2.5 - Math.random()*1.5,
+        health: 2,
+        color: '#ff00aa'
+    });
+}
+
+function createParticles(x, y, color) {
+    for (let i = 0; i < 12; i++) {
+        particles.push({
+            x, y,
+            vx: Math.random()*8 - 4,
+            vy: Math.random()*8 - 6,
+            life: 25,
+            color
+        });
+    }
+}
+
+function update() {
+    if (!gameRunning) return;
+
+    // Player movement
+    player.velX = 0;
+    if (keys['a'] || keys['arrowleft']) player.velX = -player.speed;
+    if (keys['d'] || keys['arrowright']) player.velX = player.speed;
+    
+    if ((keys[' '] || keys['w'] || keys['arrowup']) && player.onGround) {
+        player.velY = player.jump;
+        player.onGround = false;
+    }
+
+    player.velY += 0.9; // gravity
+    player.x += player.velX;
+    player.y += player.velY;
+
+    // Platform collision
+    player.onGround = false;
+    for (let p of platforms) {
+        if (player.x < p.x + p.w && player.x + player.width > p.x &&
+            player.y < p.y + p.h && player.y + player.height > p.y) {
+            
+            // Landing on top
+            if (player.velY > 0 && player.y + player.height - player.velY <= p.y) {
+                player.y = p.y - player.height;
+                player.velY = 0;
+                player.onGround = true;
+            }
+        }
+    }
+
+    // Keep player in bounds
+    if (player.y > 700) {
+        lives--;
+        livesEl.textContent = lives;
+        player.y = 300;
+        player.x = cameraX + 100;
+        if (lives <= 0) endGame();
+    }
+
+    // Camera follows player
+    cameraX = Math.max(0, player.x - 200);
+
+    // Update bullets
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        let b = bullets[i];
+        b.x += b.vx;
+        b.y += b.vy;
+        b.life--;
+        if (b.life <= 0) bullets.splice(i, 1);
+    }
+
+    // Update zombies
+    for (let i = zombies.length - 1; i >= 0; i--) {
+        let z = zombies[i];
+        z.x += z.velX;
+        
+        // Zombie hits player
+        if (Math.abs(z.x - player.x) < 40 && Math.abs(z.y - player.y) < 50) {
+            lives--;
+            livesEl.textContent = lives;
+            createParticles(player.x + 20, player.y + 30, '#ff0000');
+            zombies.splice(i, 1);
+            if (lives <= 0) endGame();
+            continue;
+        }
+        
+        // Bullet hits zombie
+        for (let j = bullets.length - 1; j >= 0; j--) {
+            let b = bullets[j];
+            if (b.x > z.x && b.x < z.x + z.width &&
+                b.y > z.y && b.y < z.y + z.height) {
+                
+                z.health--;
+                bullets.splice(j, 1);
+                createParticles(b.x, b.y, '#ffff00');
+                
+                if (z.health <= 0) {
+                    score += 100;
+                    scoreEl.textContent = score;
+                    createParticles(z.x + 20, z.y + 30, '#ff00aa');
+                    zombies.splice(i, 1);
+                }
+                break;
+            }
+        }
+    }
+
+    // Spawn zombies
+    if (Math.random() < 0.03) spawnZombie();
+
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        p.vy += 0.4;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+}
+
+function draw() {
+    ctx.fillStyle = '#111133';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // Background lines
+    ctx.strokeStyle = '#223344';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 20; i++) {
+        let x = (i * 120 - (cameraX % 120));
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 60, 600);
+        ctx.stroke();
+    }
+    
+    // Platforms
+    ctx.fillStyle = '#44aa77';
+    for (let p of platforms) {
+        ctx.fillRect(p.x - cameraX, p.y, p.w, p.h);
+    }
+    
+    // Player
+    ctx.fillStyle = player.color;
+    ctx.fillRect(player.x - cameraX, player.y, player.width, player.height);
+    // Head
+    ctx.fillStyle = '#ffddaa';
+    ctx.fillRect(player.x - cameraX + 8, player.y + 8, 24, 20);
+    
+    // Zombies
+    for (let z of zombies) {
+        ctx.fillStyle = z.color;
+        ctx.fillRect(z.x - cameraX, z.y, z.width, z.height);
+        ctx.fillStyle = '#88ff88';
+        ctx.fillRect(z.x - cameraX + 10, z.y + 10, 12, 15); // eye
+        ctx.fillRect(z.x - cameraX + 28, z.y + 10, 12, 15);
+    }
+    
+    // Bullets
+    ctx.fillStyle = '#ffff00';
+    for (let b of bullets) {
+        ctx.fillRect(b.x - cameraX - 4, b.y - 4, 8, 8);
+    }
+    
+    // Particles
+    for (let p of particles) {
+        ctx.globalAlpha = p.life / 25;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - cameraX, p.y, 6, 6);
+    }
+    ctx.globalAlpha = 1;
+}
+
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+    gameRunning = false;
+    finalScoreEl.textContent = score;
+    gameOverScreen.style.display = 'block';
+}
+
+function resetGame() {
+    score = 0;
+    lives = 3;
+    scoreEl.textContent = '0';
+    livesEl.textContent = '3';
+    gameRunning = true;
+    gameOverScreen.style.display = 'none';
+    
+    player.x = 100;
+    player.y = 400;
+    bullets = [];
+    zombies = [];
+    particles = [];
+    cameraX = 0;
+}
+
+spawnZombie();
+gameLoop();
+</script>
+
+<p style="text-align:center;color:#666;margin-top:10px">
+    WASD / Arrow Keys + SPACE to jump • Click to shoot • Survive the zombie parkour!
+</p>
+
+</body>
+</html>
